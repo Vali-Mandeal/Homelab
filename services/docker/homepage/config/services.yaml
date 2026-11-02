@@ -135,6 +135,13 @@
           username: ${QBITTORRENT_USERNAME}
           password: ${QBITTORRENT_PASSWORD}
 
+- Music:
+    - Sessionist:
+        icon: mdi-music
+        href: https://sessionist.${TRAEFIK_DOMAIN}
+        description: MIDI Conversion
+        siteMonitor: http://${SESSIONIST_CT_IP}:8080
+
 - Network:
     - UniFi:
         icon: unifi.png

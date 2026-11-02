@@ -1,0 +1,20 @@
+services:
+  sessionist:
+    image: ${SESSIONIST_IMAGE}
+    container_name: sessionist
+    restart: unless-stopped
+    # Same UID as the nightly backup user, so it can read the library it archives.
+    user: "${APP_UID}:${APP_UID}"
+    environment:
+      - DataDirectory=/data
+      - HOME=/data
+      - DOTNET_gcServer=0
+    volumes:
+      - /opt/sessionist/data:/data
+    ports:
+      - "${SESSIONIST_PORT}:8080"
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"

@@ -23,8 +23,8 @@ source "${SERVICES_DIR}/lib/common.sh"
 # ==============================================================================
 # Parallel arrays - bash 3.2 compatible (macOS)
 
-SERVICE_NAMES=(traefik homepage cloudflare-tunnel monitoring monitoring-agents jellyfin kasm   arr-stack nextcloud n8n    scraper)
-SERVICE_TYPES=(docker  docker   docker            docker     docker              lxc      docker vm        vm        docker docker)
+SERVICE_NAMES=(traefik homepage cloudflare-tunnel monitoring monitoring-agents jellyfin kasm   arr-stack nextcloud n8n    scraper sessionist)
+SERVICE_TYPES=(docker  docker   docker            docker     docker              lxc      docker vm        vm        docker docker  docker)
 SERVICE_DESCS=(
     "Reverse proxy with Let's Encrypt"
     "Dashboard"
@@ -37,6 +37,7 @@ SERVICE_DESCS=(
     "Personal cloud storage"
     "Workflow automation"
     "Web scraper stack (API + Admin UI) - 24/7 on CT 121"
+    "Drum, bass and guitar MIDI conversion"
 )
 
 SERVICE_COUNT=${#SERVICE_NAMES[@]}
@@ -143,7 +144,7 @@ show_group_menu() {
     echo ""
     echo "  Select group:"
     echo ""
-    echo "    1) All Docker Containers  [traefik, homepage, cloudflare-tunnel, monitoring, kasm, n8n, scraper]"
+    echo "    1) All Docker Containers  [traefik, homepage, cloudflare-tunnel, monitoring, kasm, n8n, scraper, sessionist]"
     echo "    2) All LXC Containers     [jellyfin]"
     echo "    3) All VMs                [arr-stack, nextcloud]"
     echo ""
@@ -308,6 +309,13 @@ push_files_to_proxmox() {
     # Copy shared config
     if [[ -f "${SCRIPT_DIR}/configs/homelab.env" ]]; then
         scp $scp_opts "${SCRIPT_DIR}/configs/homelab.env" "${SSH_TARGET}:${REMOTE_DIR}/config/homelab.env"
+    fi
+
+    # Copy the service's GitHub deploy key, if it has one (private app repos).
+    # The service removes it as soon as it has cloned.
+    if [[ -f "$HOME/.ssh/${name}_deploy_key" ]]; then
+        scp $scp_opts "$HOME/.ssh/${name}_deploy_key" "${SSH_TARGET}:${REMOTE_DIR}/config/deploy_key"
+        ssh_cmd "chmod 600 '${REMOTE_DIR}/config/deploy_key'"
     fi
 
     # Copy service directory (all files, including dotfiles)

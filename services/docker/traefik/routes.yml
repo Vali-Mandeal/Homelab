@@ -30,7 +30,7 @@ http:
   routers:
     # HTTP to HTTPS redirects for all services
     http-redirect:
-      rule: "Host(`traefik.${TRAEFIK_DOMAIN}`) || Host(`proxmox.${TRAEFIK_DOMAIN}`) || Host(`unas.${TRAEFIK_DOMAIN}`) || Host(`unifi.${TRAEFIK_DOMAIN}`) || Host(`jellyfin.${TRAEFIK_DOMAIN}`) || Host(`frankenstein.${TRAEFIK_DOMAIN}`) || Host(`portainer.${TRAEFIK_DOMAIN}`) || Host(`radarr.${TRAEFIK_DOMAIN}`) || Host(`sonarr.${TRAEFIK_DOMAIN}`) || Host(`prowlarr.${TRAEFIK_DOMAIN}`) || Host(`qbittorrent.${TRAEFIK_DOMAIN}`) || Host(`jellyseerr.${TRAEFIK_DOMAIN}`) || Host(`kasm.${TRAEFIK_DOMAIN}`) || Host(`homepage.${TRAEFIK_DOMAIN}`) || Host(`nextcloud.${TRAEFIK_DOMAIN}`) || Host(`office.${TRAEFIK_DOMAIN}`) || Host(`grafana.${TRAEFIK_DOMAIN}`) || Host(`prometheus.${TRAEFIK_DOMAIN}`) || Host(`loki.${TRAEFIK_DOMAIN}`) || Host(`alloy.${TRAEFIK_DOMAIN}`) || Host(`n8n.${TRAEFIK_DOMAIN}`) || Host(`scrapper-admin.${TRAEFIK_DOMAIN}`)"
+      rule: "Host(`traefik.${TRAEFIK_DOMAIN}`) || Host(`proxmox.${TRAEFIK_DOMAIN}`) || Host(`unas.${TRAEFIK_DOMAIN}`) || Host(`unifi.${TRAEFIK_DOMAIN}`) || Host(`jellyfin.${TRAEFIK_DOMAIN}`) || Host(`frankenstein.${TRAEFIK_DOMAIN}`) || Host(`portainer.${TRAEFIK_DOMAIN}`) || Host(`radarr.${TRAEFIK_DOMAIN}`) || Host(`sonarr.${TRAEFIK_DOMAIN}`) || Host(`prowlarr.${TRAEFIK_DOMAIN}`) || Host(`qbittorrent.${TRAEFIK_DOMAIN}`) || Host(`jellyseerr.${TRAEFIK_DOMAIN}`) || Host(`kasm.${TRAEFIK_DOMAIN}`) || Host(`homepage.${TRAEFIK_DOMAIN}`) || Host(`nextcloud.${TRAEFIK_DOMAIN}`) || Host(`office.${TRAEFIK_DOMAIN}`) || Host(`grafana.${TRAEFIK_DOMAIN}`) || Host(`prometheus.${TRAEFIK_DOMAIN}`) || Host(`loki.${TRAEFIK_DOMAIN}`) || Host(`alloy.${TRAEFIK_DOMAIN}`) || Host(`n8n.${TRAEFIK_DOMAIN}`) || Host(`scrapper-admin.${TRAEFIK_DOMAIN}`) || Host(`sessionist.${TRAEFIK_DOMAIN}`)"
       service: dummy-service
       entrypoints:
         - web
@@ -264,6 +264,15 @@ http:
       tls:
         certResolver: cloudflare
 
+    # Sessionist
+    sessionist:
+      rule: "Host(`sessionist.${TRAEFIK_DOMAIN}`)"
+      service: sessionist-service
+      entrypoints:
+        - websecure
+      tls:
+        certResolver: cloudflare
+
   services:
     # Dummy service for HTTP redirects (never actually used)
     dummy-service:
@@ -390,6 +399,12 @@ http:
       loadBalancer:
         servers:
           - url: "http://${SCRAPER_CT_IP}:3000"
+
+    # Sessionist
+    sessionist-service:
+      loadBalancer:
+        servers:
+          - url: "http://${SESSIONIST_CT_IP}:8080"
 
     # Docs (Docusaurus) - ports follow the order generate_compose() assigns them
     # in docs/deploy.sh: alphabetical by site name, starting at MKDOCS_PORT_START

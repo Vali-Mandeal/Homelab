@@ -23,8 +23,8 @@ source "${SERVICES_DIR}/lib/common.sh"
 # ==============================================================================
 # Parallel arrays - bash 3.2 compatible (macOS)
 
-SERVICE_NAMES=(portainer traefik homepage cloudflare-tunnel monitoring monitoring-agents jellyfin kasm   arr-stack nextcloud docs    n8n       scraper)
-SERVICE_TYPES=(docker    docker  docker   docker            docker     docker              lxc      docker vm        vm        docker docker    docker)
+SERVICE_NAMES=(portainer traefik homepage cloudflare-tunnel monitoring monitoring-agents jellyfin kasm   arr-stack nextcloud docs    n8n       scraper sessionist)
+SERVICE_TYPES=(docker    docker  docker   docker            docker     docker              lxc      docker vm        vm        docker docker    docker  docker)
 SERVICE_DESCS=(
     "Centralized container management"
     "Reverse proxy with Let's Encrypt"
@@ -39,6 +39,7 @@ SERVICE_DESCS=(
     "Docusaurus documentation sites (containers auto-discovered from private share; Traefik routes hand-managed in routes.yml)"
     "Workflow automation"
     "Web scraper stack (API + Admin UI) - 24/7 on CT 121"
+    "Drum, bass and guitar MIDI conversion"
 )
 
 SERVICE_COUNT=${#SERVICE_NAMES[@]}
@@ -224,7 +225,7 @@ show_group_menu() {
     echo ""
     echo "  Select group:"
     echo ""
-    echo "    1) All Docker Containers  [portainer, traefik, homepage, cloudflare-tunnel, monitoring, monitoring-agents, kasm, scraper]"
+    echo "    1) All Docker Containers  [portainer, traefik, homepage, cloudflare-tunnel, monitoring, monitoring-agents, kasm, scraper, sessionist]"
     echo "    2) All LXC Containers     [jellyfin]"
     echo "    3) All VMs                [arr-stack, nextcloud]"
     echo ""
@@ -493,6 +494,13 @@ push_files_to_proxmox() {
     if [[ -f "$HOME/.ssh/homelab_admin" ]]; then
         scp $scp_opts "$HOME/.ssh/homelab_admin" "${SSH_TARGET}:${REMOTE_DIR}/config/homelab_admin_key"
         ssh_cmd "chmod 600 '${REMOTE_DIR}/config/homelab_admin_key'"
+    fi
+
+    # Copy the service's GitHub deploy key, if it has one (private app repos).
+    # The service removes it as soon as it has cloned.
+    if [[ -f "$HOME/.ssh/${name}_deploy_key" ]]; then
+        scp $scp_opts "$HOME/.ssh/${name}_deploy_key" "${SSH_TARGET}:${REMOTE_DIR}/config/deploy_key"
+        ssh_cmd "chmod 600 '${REMOTE_DIR}/config/deploy_key'"
     fi
 
     # Copy service directory via rsync - incremental, excludes build artefacts,

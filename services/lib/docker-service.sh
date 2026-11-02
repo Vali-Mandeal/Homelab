@@ -326,8 +326,9 @@ setup_lxc_bind_mount() {
         log_info "Added autofs pre-start trigger for ${host_path}"
     fi
 
-    # Check if already configured
-    if grep -q "$container_path" "$conf" 2>/dev/null; then
+    # Check if already configured. Match the whole entry: the pre-start hook above
+    # also contains the path, and host and container paths are often identical.
+    if grep -qF "lxc.mount.entry: ${host_path} ${container_path#/} " "$conf" 2>/dev/null; then
         log_info "Bind mount already configured for ${container_path}"
     else
         # Stop container to modify config
