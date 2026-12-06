@@ -100,7 +100,7 @@ verify_directories() {
     # Only create directories that don't exist
     info "Ensuring required directories exist..."
     mkdir -p "$MOVIES_DIR" "$SERIES_DIR"
-    mkdir -p "$DL_INCOMPLETE" "$DL_COMPLETE"
+    mkdir -p "$DL_INCOMPLETE" "$DL_COMPLETE" "$DL_SEEDING"
 
     # Create backup directories for configs (on SMB) - for nightly backups only
     mkdir -p "$BACKUP_RADARR" "$BACKUP_SONARR" "$BACKUP_PROWLARR" "$BACKUP_JELLYSEERR" "$BACKUP_QBITTORRENT"
@@ -137,6 +137,7 @@ SERIES_DIR=$SERIES_DIR
 DOWNLOADS_ROOT=$DOWNLOADS_ROOT
 DL_COMPLETE=$DL_COMPLETE
 DL_INCOMPLETE=$DL_INCOMPLETE
+DL_SEEDING=$DL_SEEDING
 PUID=$PUID
 PGID=$PGID
 TZ=$TZ
@@ -192,6 +193,9 @@ print(base64.b64encode(salt).decode() + ":" + base64.b64encode(key).decode())
 WebUI\Username=admin
 WebUI\Password_PBKDF2="@ByteArray(${qbt_hash})"
 WebUI\LocalHostAuth=false
+
+[BitTorrent]
+Session\QueueingSystemEnabled=false
 QBTCONF
 
         chown -R $PUID:$PGID "$DB_QBITTORRENT/qBittorrent"
