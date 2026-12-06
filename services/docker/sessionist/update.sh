@@ -52,6 +52,7 @@ update_container_os() {
     log_section "Applying OS Security Patches"
     pct exec "$CT_ID" -- bash -c "DEBIAN_FRONTEND=noninteractive apt-get update -qq && \
                                    DEBIAN_FRONTEND=noninteractive apt-get upgrade -y -qq && apt-get clean"
+    install_unattended_upgrades_lxc
 
     # An upgrade can flush Docker's iptables chains, which leaves containers unable
     # to start and builds without network. A restart recreates them.
@@ -62,7 +63,7 @@ update_container_os() {
 run_pre_update_backup() {
     log_section "Backing Up Library"
 
-    if ! pct exec "$CT_ID" -- su -s /bin/bash sessionist -c /opt/sessionist/nightly-backup.sh; then
+    if ! pct exec "$CT_ID" -- /opt/sessionist/nightly-backup.sh; then
         log_error "Backup failed - aborting update (unsafe to proceed without backup)"
         exit 1
     fi

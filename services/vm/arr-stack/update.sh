@@ -67,6 +67,7 @@ update_host_os() {
 
     ssh_vm "DEBIAN_FRONTEND=noninteractive apt-get update -qq && \
             DEBIAN_FRONTEND=noninteractive apt-get upgrade -y -qq && apt-get clean"
+    install_unattended_upgrades_vm
 
     log_info "OS packages updated"
 }

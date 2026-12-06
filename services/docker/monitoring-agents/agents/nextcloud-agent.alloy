@@ -7,8 +7,13 @@
 // ==============================================================================
 
 // System Metrics
+// textfile: homelab_reboot_required, written by reboot-required-metric.timer
 prometheus.exporter.unix "system" {
   disable_collectors = ["thermal_zone"]
+
+  textfile {
+    directory = "/var/lib/alloy/textfile"
+  }
 }
 
 prometheus.scrape "system_metrics" {

@@ -21,6 +21,7 @@ create_docker_lxc() {
     # Refresh mode: skip destroy+create, just ensure existing container is running
     if [[ "${DEPLOY_MODE:-full}" == "refresh" ]]; then
         if reuse_existing_docker_lxc; then
+            install_unattended_upgrades_lxc
             return 0
         fi
         # Never fall back to destroy+recreate: refresh promises to keep the
@@ -40,6 +41,7 @@ create_docker_lxc() {
     set_static_ip
     install_ssh_key
     install_docker_in_container
+    install_unattended_upgrades_lxc
 
     log_info "Container ${CT_NAME} (${CT_ID}) ready with Docker at ${CT_IP}"
 }

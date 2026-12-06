@@ -58,6 +58,7 @@ update_container_os() {
     log_section "Applying OS Security Patches"
     pct exec "$CT_ID" -- bash -c "DEBIAN_FRONTEND=noninteractive apt-get update -qq && \
                                    DEBIAN_FRONTEND=noninteractive apt-get upgrade -y -qq && apt-get clean"
+    install_unattended_upgrades_lxc
     log_info "OS packages updated"
 }
 
@@ -100,7 +101,10 @@ pull_and_restart() {
     log_section "Updating Docker Images"
     pct exec "$CT_ID" -- bash -c "cd /opt/monitoring && docker compose pull"
     pct exec "$CT_ID" -- bash -c "cd /opt/monitoring && docker compose up -d"
-    log_info "Services restarted with new images"
+    # up -d only recreates containers whose image changed; the config files
+    # pushed above (alert rules, scrape and Loki config) load at start
+    pct exec "$CT_ID" -- bash -c "cd /opt/monitoring && docker compose restart"
+    log_info "Services restarted with new images and config"
 }
 
 cleanup_images() {

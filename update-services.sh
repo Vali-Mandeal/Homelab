@@ -23,8 +23,8 @@ source "${SERVICES_DIR}/lib/common.sh"
 # ==============================================================================
 # Parallel arrays - bash 3.2 compatible (macOS)
 
-SERVICE_NAMES=(traefik homepage cloudflare-tunnel monitoring monitoring-agents jellyfin kasm   arr-stack nextcloud n8n    scraper sessionist)
-SERVICE_TYPES=(docker  docker   docker            docker     docker              lxc      docker vm        vm        docker docker  docker)
+SERVICE_NAMES=(traefik homepage cloudflare-tunnel monitoring monitoring-agents jellyfin kasm   arr-stack nextcloud n8n    scraper sessionist docs   portainer)
+SERVICE_TYPES=(docker  docker   docker            docker     docker              lxc      docker vm        vm        docker docker  docker     docker docker)
 SERVICE_DESCS=(
     "Reverse proxy with Let's Encrypt"
     "Dashboard"
@@ -38,6 +38,8 @@ SERVICE_DESCS=(
     "Workflow automation"
     "Web scraper stack (API + Admin UI) - 24/7 on CT 121"
     "Drum, bass and guitar MIDI conversion"
+    "Documentation sites"
+    "Docker management UI"
 )
 
 SERVICE_COUNT=${#SERVICE_NAMES[@]}
@@ -144,7 +146,7 @@ show_group_menu() {
     echo ""
     echo "  Select group:"
     echo ""
-    echo "    1) All Docker Containers  [traefik, homepage, cloudflare-tunnel, monitoring, kasm, n8n, scraper, sessionist]"
+    echo "    1) All Docker Containers  [traefik, homepage, cloudflare-tunnel, monitoring, kasm, n8n, scraper, sessionist, docs, portainer]"
     echo "    2) All LXC Containers     [jellyfin]"
     echo "    3) All VMs                [arr-stack, nextcloud]"
     echo ""
@@ -256,14 +258,30 @@ update_selected_services() {
     # Update in order: docker -> lxc -> vm
     local update_order=(docker lxc vm)
 
+    # A failed service doesn't stop the run: the rest still get updated and
+    # the failures are listed at the end. Each update runs in a subshell so
+    # set -e still aborts that service on its first error.
+    local failed=() rc
     for type in "${update_order[@]}"; do
         for ((i = 0; i < SERVICE_COUNT; i++)); do
             if [[ "${SELECTED[$i]}" -eq 1 ]] && [[ "${SERVICE_TYPES[$i]}" == "$type" ]]; then
-                update_service "$i"
+                set +e
+                ( set -e; update_service "$i" )
+                rc=$?
+                set -e
+                if [[ $rc -ne 0 ]]; then
+                    log_error "${SERVICE_NAMES[$i]} update failed (exit ${rc}) - remote files kept under /tmp/homelab-update-${SERVICE_NAMES[$i]}-*"
+                    failed+=("${SERVICE_NAMES[$i]}")
+                fi
             fi
         done
     done
 
+    if [[ ${#failed[@]} -gt 0 ]]; then
+        log_section "Updates Finished With Failures"
+        log_error "Failed: ${failed[*]}"
+        exit 1
+    fi
     log_section "All Updates Complete"
 }
 
@@ -371,19 +389,6 @@ cleanup_remote() {
         ssh_cmd "rm -rf '${REMOTE_DIR}'" 2>/dev/null || true
     fi
 }
-
-# ==============================================================================
-# Cleanup on Exit
-# ==============================================================================
-
-cleanup_on_exit() {
-    local exit_code=$?
-    if [[ $exit_code -ne 0 ]] && [[ -n "${REMOTE_DIR:-}" ]] && [[ -n "${SSH_TARGET:-}" ]]; then
-        log_warn "Update failed. Remote files preserved at: ${REMOTE_DIR}"
-    fi
-}
-
-trap cleanup_on_exit EXIT
 
 # ==============================================================================
 # Script Execution

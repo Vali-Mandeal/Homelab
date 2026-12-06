@@ -150,6 +150,47 @@ groups:
                     params: [0]
               refId: C
 
+      # Unattended upgrades never reboot; homelab_reboot_required comes from a
+      # textfile metric on the VMs and the Proxmox host (reboot-required-metric,
+      # monitoring-agents deploy). A day's grace so routine updates don't page.
+      - uid: host-reboot-required
+        title: Reboot Required
+        condition: C
+        noDataState: OK
+        for: 24h
+        annotations:
+          summary: "{{ $labels.host }} needs a reboot"
+          description: "{{ $labels.host }} has had a reboot pending for over a day - usually a kernel update. Security patches to the kernel only apply after a reboot."
+        labels:
+          severity: warning
+        data:
+          - refId: A
+            datasourceUid: prometheus
+            model:
+              expr: homelab_reboot_required
+              instant: true
+              refId: A
+            relativeTimeRange:
+              from: 7200
+              to: 0
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              type: reduce
+              expression: A
+              reducer: last
+              refId: B
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator:
+                    type: gt
+                    params: [0]
+              refId: C
+
   # ============================================================================
   # CPU
   # ============================================================================

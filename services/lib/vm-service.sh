@@ -21,6 +21,7 @@ create_vm() {
     # Refresh mode: skip clone+cloud-init, just ensure existing VM is running
     if [[ "${DEPLOY_MODE:-full}" == "refresh" ]]; then
         if reuse_existing_vm; then
+            install_unattended_upgrades_vm
             return 0
         fi
         # Never fall back to destroy+recreate: refresh promises to keep the
@@ -42,6 +43,7 @@ create_vm() {
     wait_for_cloud_init
     install_qemu_guest_agent
     configure_vm_ssh
+    install_unattended_upgrades_vm
     log_info "VM ${VM_NAME} (${VM_ID}) ready at ${VM_IP}"
 }
 
@@ -349,6 +351,13 @@ install_nas_upload_vm() {
     ssh_vm "command -v smbclient >/dev/null || { export DEBIAN_FRONTEND=noninteractive && apt-get update -qq && apt-get install -y -qq smbclient > /dev/null 2>&1; }"
     ssh_vm "mkdir -p /usr/local/lib/homelab"
     scp_vm "${DEPLOY_ROOT}/lib/nas-upload.sh" "root@${VM_IP}:/usr/local/lib/homelab/nas-upload.sh"
+}
+
+# install_unattended_upgrades_vm - enables unattended security updates on the
+# VM (see unattended_upgrades_setup in common.sh)
+install_unattended_upgrades_vm() {
+    log_info "Enabling unattended security updates..."
+    ssh_vm "$(unattended_upgrades_setup)"
 }
 
 # ==============================================================================
