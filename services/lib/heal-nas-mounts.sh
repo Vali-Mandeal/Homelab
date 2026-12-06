@@ -22,7 +22,9 @@
 #
 # NOTE: proxmox-dr/lib/45-heal-nas-mounts.sh holds the equivalent install
 # logic for the proxmox-dr deploy flow. The unit and script content must
-# match between the two files - keep them in sync.
+# match between the two files - keep them in sync - except the CIFS write
+# probe, which is VM-only: on the host a stalled write hangs in D state
+# instead of failing, and a host remount wouldn't reach LXC bind mounts.
 # ==============================================================================
 
 # ------------------------------------------------------------------------------
@@ -68,6 +70,37 @@ systemctl list-units --state=failed --type=mount,automount --plain --no-legend 2
 
 for svc in docker.service; do
     systemctl is-failed \"\$svc\" >/dev/null 2>&1 && reset_and_start \"\$svc\"
+done
+
+# A CIFS mount can stay mounted yet reject every write after a NAS dropout
+# (each close() failing with EINVAL until a remount). Probe each one with a
+# small synced write; on failure remount it and restart the containers that
+# bind-mount it, since they keep holding the broken mount.
+# The probe file is kept and overwritten in place: deleting it every minute
+# floods the NAS file-activity log.
+findmnt -rn -t cifs -o TARGET | while read -r mnt; do
+    probe=\"\$mnt/.heal-nas-probe\"
+    if timeout 20 dd if=/dev/zero of=\"\$probe\" bs=4k count=1 conv=notrunc,fsync status=none 2>/dev/null; then
+        continue
+    fi
+    # Remount only once the NAS answers on SMB again. While it is down (e.g.
+    # rebooting for an update) a remount just fails, and the next run retries.
+    nas=\$(findmnt -rn -t cifs -o SOURCE \"\$mnt\" | head -1 | sed 's|^//||; s|/.*||')
+    if ! timeout 5 bash -c \"</dev/tcp/\$nas/445\" 2>/dev/null; then
+        logger -t heal-nas-mounts \"write probe failed on \$mnt - NAS unreachable, retrying next run\"
+        continue
+    fi
+    logger -t heal-nas-mounts \"write probe failed on \$mnt - remounting\"
+    # Drops only the CIFS layer; with x-systemd.automount the autofs mount
+    # stays and the next access mounts the share fresh
+    umount -l \"\$mnt\" 2>/dev/null
+    timeout 20 ls \"\$mnt\" >/dev/null 2>&1
+    findmnt -rn -t cifs \"\$mnt\" >/dev/null || mount \"\$mnt\" 2>/dev/null
+    timeout 20 dd if=/dev/zero of=\"\$probe\" bs=4k count=1 conv=notrunc,fsync status=none 2>/dev/null || continue
+    docker ps -q | xargs -r docker inspect --format '{{.Name}} {{range .Mounts}}{{.Source}} {{end}}' \\
+        | awk -v m=\"\$mnt\" '{ for (i = 2; i <= NF; i++) if (\$i == m || index(\$i, m \"/\") == 1) { print substr(\$1, 2); break } }' \\
+        | xargs -r docker restart >/dev/null
+    logger -t heal-nas-mounts \"remounted \$mnt and restarted its containers\"
 done
 SCRIPT
 chmod 755 /usr/local/sbin/heal-nas-mounts

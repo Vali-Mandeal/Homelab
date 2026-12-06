@@ -35,18 +35,30 @@ log "Starting ARR Stack Bootstrap with Persistent Storage"
 info "Media Mount: $MEDIA_MOUNT"
 info "Config Mount: $CONFIG_MOUNT"
 
-# Check if containers are running
+# Apps that already had a config before this run - a restore never overwrites
+# them. Checked first, before later steps create any starter files.
+declare -A LIVE_CONFIG
+detect_live_configs() {
+    local app db_dir_var
+    for app in radarr sonarr prowlarr jellyseerr qbittorrent; do
+        db_dir_var="DB_${app^^}"
+        if [ -n "$(ls -A "${!db_dir_var}" 2>/dev/null)" ]; then
+            LIVE_CONFIG[$app]=1
+        fi
+    done
+}
+
 check_containers_stopped() {
     log "Checking if ARR containers are stopped..."
 
     local running_containers=$(docker ps --filter "name=radarr" --filter "name=sonarr" --filter "name=prowlarr" --filter "name=jellyseerr" --filter "name=qbittorrent" --filter "name=gluetun" --format "{{.Names}}" 2>/dev/null || true)
 
+    # A refresh deploy finds the stack running. Stop it here - start_arr_stack
+    # brings it back at the end - so restore and permission fixes never run
+    # against live databases.
     if [ -n "$running_containers" ]; then
-        error "ARR containers are still running! Please stop them first with 'docker compose down'
-Running containers:
-$running_containers
-
-This is required to prevent database corruption during restore operations."
+        info "Stopping running ARR containers: $(echo $running_containers)"
+        (cd /opt/arr && docker compose stop) || error "Failed to stop ARR containers"
     fi
 
     log "✓ No ARR containers running (safe to proceed)"
@@ -163,24 +175,29 @@ configure_qbittorrent_password() {
         # Create config directory
         mkdir -p "$(dirname "$qbt_config")"
 
-        # Default to 'adminadmin' if QBT_PASS not set
-        local qbt_pass="${QBT_PASS:-adminadmin}"
+        : "${QBT_PASS:?}"
+
+        # Hashed in qBittorrent's own format
+        local qbt_hash
+        qbt_hash=$(QBT_PASS="$QBT_PASS" python3 -c '
+import base64, hashlib, os
+salt = os.urandom(16)
+key = hashlib.pbkdf2_hmac("sha512", os.environ["QBT_PASS"].encode(), salt, 100000)
+print(base64.b64encode(salt).decode() + ":" + base64.b64encode(key).decode())
+') || error "Failed to hash QBT_PASS"
 
         # Create basic qBittorrent config with WebUI settings
-        cat > "$qbt_config" << 'QBTCONF'
+        cat > "$qbt_config" << QBTCONF
 [Preferences]
 WebUI\Username=admin
-WebUI\Password_PBKDF2="@ByteArray(ARQ77eY1NUZaQsuDHbIMCA==:0WMRkYTUWVT9wVvdDtHAjU9b3b7uB8NR1Gur2hmQCvCDpm39Q+PsJRJPaCU51dEiz+dTzh8qbPsL8WkFljQYFQ==)"
+WebUI\Password_PBKDF2="@ByteArray(${qbt_hash})"
 WebUI\LocalHostAuth=false
 QBTCONF
 
         chown -R $PUID:$PGID "$DB_QBITTORRENT/qBittorrent"
         chmod 644 "$qbt_config"
 
-        warn "qBittorrent WebUI credentials set to:"
-        warn "  Username: admin"
-        warn "  Password: adminadmin"
-        warn "  Change this immediately via Settings > Web UI after first login!"
+        info "qBittorrent WebUI login: admin / QBT_PASS from .env"
     else
         info "qBittorrent config already exists, skipping password setup"
     fi
@@ -193,11 +210,23 @@ init_database_management() {
     # Smart restore: check for backups and restore if found
     smart_database_restore
 
-    # Create logs directory on NAS for backup logs
+    # Local logs directory (the monitoring agent tails it; nightly-backup.sh
+    # copies each run's log to the NAS)
     info "Setting up backup logging..."
     mkdir -p "$LOGS_DIR"
     chown $PUID:$PGID "$LOGS_DIR"
     chmod 755 "$LOGS_DIR"
+
+    # Per-run logs are pruned by nightly-backup.sh; rotate the append-only one
+    cat > /etc/logrotate.d/arr-backup <<EOF
+$LOGS_DIR/backup_cron.log {
+    weekly
+    rotate 4
+    compress
+    missingok
+    notifempty
+}
+EOF
 
     # Set up nightly backup cron job WITH LOGGING
     info "Setting up nightly database backup with logging..."
@@ -215,7 +244,7 @@ init_database_management() {
     fi
 
     log "✓ Database management initialized with smart restore and nightly backups"
-    info "Backup logs will be written to: $LOGS_DIR/backup.log"
+    info "Backup logs will be written to: $LOGS_DIR/"
 }
 
 # Smart database restore strategy
@@ -231,6 +260,15 @@ smart_database_restore() {
         local db_dir_var="DB_${app^^}"
         local backup_dir="${!backup_dir_var}"
         local db_dir="${!db_dir_var}"
+
+        # Restore only into a config dir that was empty when bootstrap
+        # started (see detect_live_configs). A refresh deploy reuses the VM
+        # with live configs, and restoring there would roll them back to the
+        # last backup. For a deliberate rollback, use restore.sh.
+        if [ -n "${LIVE_CONFIG[$app]:-}" ]; then
+            info "$app: existing config found - keeping live data, skipping restore"
+            continue
+        fi
 
         info "Checking for $app backups..."
 
@@ -326,6 +364,7 @@ show_service_urls() {
 # Main execution
 main() {
     check_containers_stopped
+    detect_live_configs
     verify_nas_mounts
     verify_directories
     export_env_vars

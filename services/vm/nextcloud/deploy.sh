@@ -76,15 +76,15 @@ setup_base_packages() {
 setup_storage_mounts() {
     log_section "Configuring Storage Mounts"
 
-    # User data: personal files (nextcloud.server credentials)
+    # User data: personal files (private-share NAS user)
     setup_smb_mount_vm "$SMB_HOST" "$SMB_SHARE_1" "$SMB_MOUNT_1" \
         "$SMB_UID" "$SMB_GID" "$SMB_PRIVATE_USERNAME" "$SMB_PRIVATE_PASSWORD"
 
-    # User data: shared files (nextcloud.server credentials)
+    # User data: shared files (private-share NAS user)
     setup_smb_mount_vm "$SMB_HOST" "$SMB_SHARE_2" "$SMB_MOUNT_2" \
         "$SMB_UID" "$SMB_GID" "$SMB_PRIVATE_USERNAME" "$SMB_PRIVATE_PASSWORD"
 
-    # Backups: server data SSD (proxmox.server from homelab.env)
+    # Backups: server data SSD (backup NAS user from homelab.env)
     setup_smb_mount_vm "$SMB_HOST" "$SMB_SHARE_BACKUP" "$SMB_MOUNT_BACKUP" \
         "$SMB_UID" "$SMB_GID" "$SMB_USERNAME" "$SMB_PASSWORD"
 
@@ -127,6 +127,9 @@ TRAEFIK_CT_IP=${TRAEFIK_CT_IP}
 EOF
 
     ssh_vm "chmod +x /opt/nextcloud/bootstrap.sh /opt/nextcloud/nightly-backup.sh /opt/nextcloud/nightly-security-updates.sh /opt/nextcloud/restore.sh"
+
+    # nightly-backup.sh uploads to the NAS with smbclient, not the SMB mount
+    install_nas_upload_vm
 
     log_info "Nextcloud files deployed to /opt/nextcloud/"
 }

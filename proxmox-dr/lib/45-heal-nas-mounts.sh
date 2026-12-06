@@ -15,7 +15,10 @@
 #
 # IMPORTANT: the systemd unit content here is a near-copy of what
 # services/lib/heal-nas-mounts.sh installs in VMs. Keep them in sync - they
-# implement the same logic and should change together.
+# implement the same logic and should change together. The one deliberate
+# difference: the VM copy also write-probes CIFS mounts and remounts them.
+# Not here - on the host a stalled write hangs in D state instead of failing,
+# and a host remount wouldn't reach the LXC bind mounts anyway.
 # ==============================================================================
 
 # ==============================================================================

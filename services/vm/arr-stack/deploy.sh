@@ -113,6 +113,9 @@ deploy_arr_files() {
 
     ssh_vm "chmod +x /opt/arr/bootstrap.sh /opt/arr/nightly-backup.sh /opt/arr/restore.sh"
 
+    # nightly-backup.sh uploads to the NAS with smbclient, not the SMB mount
+    install_nas_upload_vm
+
     log_info "ARR stack files deployed to /opt/arr/"
 }
 

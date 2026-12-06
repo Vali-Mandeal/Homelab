@@ -89,6 +89,9 @@ push_runtime_files() {
     pct push "$CT_ID" "${SCRIPT_DIR}/restore.sh" "${target}/restore.sh"
     pct exec "$CT_ID" -- chmod +x "${target}/nightly-backup.sh" "${target}/restore.sh"
 
+    # nightly-backup.sh uploads with smbclient, not through the bind mount
+    install_nas_upload_lxc "$PROXMOX_PRIVATE_PATH" "/${CONTAINER_PRIVATE_PATH}"
+
     pct exec "$CT_ID" -- bash -c "cat > ${target}/.env << 'ENVEOF'
 SESSIONIST_IMAGE=${SESSIONIST_IMAGE}
 SESSIONIST_PORT=${SESSIONIST_PORT}

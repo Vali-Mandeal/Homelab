@@ -35,6 +35,9 @@ fi
 
 BACKUP_DIR="$BACKUP_ROOT/backups"
 LOG_DIR="$BACKUP_ROOT/logs"
+# Cron logs stay local: Alloy tails them, and a file on the SMB mount that is
+# read while being written can deadlock after a NAS dropout
+LOCAL_LOG_DIR="/var/backups/jellyfin/logs"
 
 log "Starting Jellyfin Bootstrap with Hybrid Storage"
 info "Local Data: $JELLYFIN_DATA_LOCAL (live SQLite databases)"
@@ -89,7 +92,8 @@ setup_directories() {
     mkdir -p "$BACKUP_DIR" "$LOG_DIR"
     chown $JELLYFIN_UID:$JELLYFIN_GID "$BACKUP_DIR" "$LOG_DIR"
     chmod 755 "$BACKUP_DIR" "$LOG_DIR"
-    
+    mkdir -p "$LOCAL_LOG_DIR"
+
     # Ensure local directories exist with proper permissions
     mkdir -p "$JELLYFIN_DATA_LOCAL" "$JELLYFIN_CONFIG_LOCAL" "$JELLYFIN_CACHE_LOCAL"
     chown -R $JELLYFIN_UID:$JELLYFIN_GID "$JELLYFIN_DATA_LOCAL" "$JELLYFIN_CONFIG_LOCAL" "$JELLYFIN_CACHE_LOCAL"
@@ -126,6 +130,10 @@ fix_config_permissions() {
 
 # Smart restore from backups
 smart_restore() {
+    # Always restores: deploy.sh rebuilds this CT from scratch on every run
+    # (it has no refresh mode), and the package install has already created
+    # an empty database by now, so "is there a database" can't tell a fresh
+    # CT from a live one.
     log "Checking for existing backups..."
     
     # Find most recent backup
@@ -176,10 +184,21 @@ setup_backup_cron() {
     (crontab -l 2>/dev/null | grep -v "nightly-backup.sh") | crontab - 2>/dev/null || true
 
     # Add new backup at 3 AM (after ARR backups at 2 AM)
-    (crontab -l 2>/dev/null; echo "0 3 * * * /root/nightly-backup.sh >> $LOG_DIR/backup_cron.log 2>&1") | crontab -
+    (crontab -l 2>/dev/null; echo "0 3 * * * /root/nightly-backup.sh >> $LOCAL_LOG_DIR/backup_cron.log 2>&1") | crontab -
+
+    # Append-only logs; per-run logs are pruned by nightly-backup.sh
+    cat > /etc/logrotate.d/jellyfin-backup <<EOF
+$LOCAL_LOG_DIR/backup_cron.log $LOCAL_LOG_DIR/transcode-purge.log {
+    weekly
+    rotate 4
+    compress
+    missingok
+    notifempty
+}
+EOF
 
     log "✓ Nightly backup scheduled at 3 AM"
-    info "Logs will be written to: $LOG_DIR/"
+    info "Logs will be written to: $LOCAL_LOG_DIR/ (each run's log is also uploaded to $LOG_DIR/)"
 }
 
 # Setup transcode auto-purge cron
@@ -195,7 +214,7 @@ setup_transcode_purge() {
     (crontab -l 2>/dev/null | grep -v "# jellyfin-transcode-purge") | crontab - 2>/dev/null || true
 
     # 4 AM: after nightly-backup (3 AM), before daytime playback
-    (crontab -l 2>/dev/null; echo "0 4 * * * find $transcode_dir -mindepth 1 -mtime +$max_age -delete >> $LOG_DIR/transcode-purge.log 2>&1 # jellyfin-transcode-purge") | crontab -
+    (crontab -l 2>/dev/null; echo "0 4 * * * find $transcode_dir -mindepth 1 -mtime +$max_age -delete >> $LOCAL_LOG_DIR/transcode-purge.log 2>&1 # jellyfin-transcode-purge") | crontab -
 
     log "✓ Transcode purge scheduled at 4 AM (files older than ${max_age}d)"
 }
@@ -225,11 +244,11 @@ show_info() {
     echo "   Live Database:    $JELLYFIN_DATA_LOCAL (local, fast)"
     echo "   Backups:          $BACKUP_DIR (SMB, nightly)"
     echo "   Media:            $MEDIA_ROOT (NFS, read-only)"
-    echo "   Logs:             $LOG_DIR"
+    echo "   Logs:             $LOCAL_LOG_DIR (copied to $LOG_DIR)"
     echo ""
     echo "🔄 Backup Schedule:"
     echo "   Frequency:        Nightly at 3:00 AM"
-    echo "   Retention:        7 days"
+    echo "   Retention:        last 7 backups"
     echo "   Script:           /root/nightly-backup.sh"
     echo ""
     echo "🎬 Jellyfin Status:"

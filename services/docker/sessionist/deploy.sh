@@ -112,11 +112,14 @@ start_sessionist() {
 }
 
 setup_backup_cron() {
-    log_info "Setting up nightly backup cron (3:30 AM) as sessionist user..."
+    log_info "Setting up nightly backup cron (3:30 AM) as root..."
 
+    # Root: the upload no longer needs the NAS-UID user (older deploys put
+    # the job in its crontab)
     pct exec "$CT_ID" -- bash -c '
-        CRON_JOB="30 3 * * * /opt/sessionist/nightly-backup.sh"
-        (crontab -u sessionist -l 2>/dev/null | grep -v "nightly-backup.sh"; echo "$CRON_JOB") | crontab -u sessionist -
+        crontab -u sessionist -l 2>/dev/null | grep -v "nightly-backup.sh" | crontab -u sessionist - 2>/dev/null || true
+        CRON_JOB="30 3 * * * /opt/sessionist/nightly-backup.sh > /dev/null 2>&1"
+        (crontab -l 2>/dev/null | grep -v "nightly-backup.sh"; echo "$CRON_JOB") | crontab -
     '
 }
 

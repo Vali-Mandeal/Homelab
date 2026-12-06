@@ -23,7 +23,10 @@ create_docker_lxc() {
         if reuse_existing_docker_lxc; then
             return 0
         fi
-        log_warn "Falling back to full create"
+        # Never fall back to destroy+recreate: refresh promises to keep the
+        # existing container and its data
+        log_error "Refresh failed - nothing was changed. Fix the container or deploy in Full mode."
+        exit 1
     fi
 
     local storage="${CT_STORAGE:-local-lvm}"

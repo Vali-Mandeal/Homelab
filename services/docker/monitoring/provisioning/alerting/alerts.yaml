@@ -108,6 +108,48 @@ groups:
                     params: [1]
               refId: C
 
+      # A hung NAS mount leaves processes in D state that block host-wide sync()
+      # and pile up nightly. node_procs_blocked misses them (it only counts I/O
+      # waits, not lock waits); homelab_stuck_processes comes from a textfile
+      # metric on the Proxmox host (stuck-procs-metric, monitoring-agents deploy).
+      - uid: host-stuck-processes
+        title: Stuck Processes
+        condition: C
+        noDataState: OK
+        for: 0s
+        annotations:
+          summary: "{{ $labels.host }} has processes stuck for over an hour"
+          description: "Processes on {{ $labels.host }} have been in uninterruptible sleep (D state) for over an hour - usually a hung NAS mount. Backups will pile up behind it and a reboot may be needed. List them with: ps -eo pid,stat,etimes,wchan:28,args | awk '$2 ~ /^D/'"
+        labels:
+          severity: critical
+        data:
+          - refId: A
+            datasourceUid: prometheus
+            model:
+              expr: homelab_stuck_processes
+              instant: true
+              refId: A
+            relativeTimeRange:
+              from: 900
+              to: 0
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              type: reduce
+              expression: A
+              reducer: last
+              refId: B
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator:
+                    type: gt
+                    params: [0]
+              refId: C
+
   # ============================================================================
   # CPU
   # ============================================================================
@@ -385,11 +427,54 @@ groups:
             datasourceUid: loki
             queryType: "range"
             model:
-              expr: 'count_over_time({host=~".+", filename=~".*/logs/backup_.*\\.log"} |= "[ERROR]" [15m])'
+              # Per-run logs only: backup_cron.log repeats the same lines and doubled every alert
+              expr: 'count_over_time({host=~".+", filename=~".*/logs/backup_[0-9].*\\.log"} |= "[ERROR]" [15m])'
               instant: false
               refId: A
             relativeTimeRange:
               from: 900
+              to: 0
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              type: reduce
+              expression: A
+              reducer: last
+              refId: B
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator:
+                    type: gt
+                    params: [0]
+              refId: C
+
+      # A backup that hangs or dies before logging [ERROR] never trips backup-failure:
+      # flag any host with backup logs this week but no success line in 26h.
+      # Success lines: "<Name> Backup Completed:" or "... completed successfully".
+      - uid: backup-missing
+        title: Backup Missing
+        condition: C
+        noDataState: OK
+        for: 0s
+        annotations:
+          summary: "No successful backup on {{ $labels.host }} in 26 hours"
+          description: "{{ $labels.host }} has backup logs from the past week but none reporting success in the last 26 hours. The nightly backup is failing, stuck, or not running."
+        labels:
+          severity: critical
+        data:
+          - refId: A
+            datasourceUid: loki
+            queryType: "instant"
+            model:
+              expr: 'sum by (host) (count_over_time({filename=~".*/logs/backup_[0-9].*\\.log"} [8d])) unless sum by (host) (count_over_time({filename=~".*/logs/backup_[0-9].*\\.log"} |~ "Backup Completed:|completed successfully" [26h]))'
+              queryType: instant
+              refId: A
+            relativeTimeRange:
+              from: 600
               to: 0
           - refId: B
             datasourceUid: __expr__

@@ -12,7 +12,7 @@
 # backup-log collection and Telegram alerting on every update.
 #
 # Requires: CT_ID, SCRIPT_DIR, DEPLOY_ROOT, CONTAINER_SSD_PATH, TELEGRAM_BOT_TOKEN,
-# TELEGRAM_CHAT_ID (config.env), and a push function taking <src> <dest>.
+# TELEGRAM_CHAT_ID, and a push function taking <src> <dest>.
 # ==============================================================================
 
 # push_monitoring_config <push_fn> <target_dir>
@@ -59,10 +59,10 @@ push_monitoring_config() {
         "$push_fn" "${SCRIPT_DIR}/${f}" "${target}/${f}"
     done
 
-    # alerts.yaml - Telegram credentials from config.env (rendered file holds a
-    # secret: mktemp keeps it out of a predictable /tmp path, removed right after)
-    : "${TELEGRAM_BOT_TOKEN:?TELEGRAM_BOT_TOKEN must be set in config.env}"
-    : "${TELEGRAM_CHAT_ID:?TELEGRAM_CHAT_ID must be set in config.env}"
+    # alerts.yaml - rendered with the Telegram settings; mktemp keeps the
+    # rendered file out of a predictable /tmp path, removed right after
+    : "${TELEGRAM_BOT_TOKEN:?}"
+    : "${TELEGRAM_CHAT_ID:?}"
     tmp=$(mktemp --suffix=.yaml)
     sed "s|__TELEGRAM_BOT_TOKEN__|${TELEGRAM_BOT_TOKEN}|g; s|__TELEGRAM_CHAT_ID__|${TELEGRAM_CHAT_ID}|g" \
         "${SCRIPT_DIR}/provisioning/alerting/alerts.yaml" > "$tmp"

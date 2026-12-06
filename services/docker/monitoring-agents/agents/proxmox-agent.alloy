@@ -9,8 +9,13 @@
 // System Metrics (replaces node_exporter)
 // hwmon collector is enabled by default - reads /sys/class/hwmon/*
 // Exposes: node_hwmon_temp_celsius, node_hwmon_fan_rpm, etc.
+// textfile: homelab_stuck_processes, written by stuck-procs-metric.timer
 prometheus.exporter.unix "system" {
   disable_collectors = ["thermal_zone"]
+
+  textfile {
+    directory = "/var/lib/alloy/textfile"
+  }
 }
 
 prometheus.scrape "system_metrics" {

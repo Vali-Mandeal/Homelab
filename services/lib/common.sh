@@ -187,3 +187,44 @@ EOF
 
     systemctl daemon-reload 2>/dev/null || true
 }
+
+# ==============================================================================
+# NAS Upload Library (LXC targets: Docker LXCs and plain LXCs)
+# ==============================================================================
+
+# install_nas_upload_lxc [<host mount> <container mount>]
+# Installs smbclient and the shared nas-upload runtime library
+# (services/lib/nas-upload.sh) in CT $CT_ID for the nightly-backup scripts.
+# With a mount pair it also gives the CT the connection settings for the
+# share the host mounts at <host mount>, taken from the host's own mount
+# configuration.
+install_nas_upload_lxc() {
+    log_info "Installing nas-upload library + smbclient..."
+    pct exec "$CT_ID" -- bash -c "command -v smbclient >/dev/null || { export DEBIAN_FRONTEND=noninteractive && apt-get update -qq && apt-get install -y -qq smbclient > /dev/null 2>&1; }"
+    pct exec "$CT_ID" -- mkdir -p /usr/local/lib/homelab /etc/homelab
+    pct push "$CT_ID" "${DEPLOY_ROOT}/lib/nas-upload.sh" /usr/local/lib/homelab/nas-upload.sh
+
+    [[ $# -eq 0 ]] && return 0
+
+    local host_mount="$1" ct_mount="$2" entry source opts creds
+    entry=$(awk -v m="$host_mount" '$3 == "cifs" && $2 == m { print $1, $4 }' /etc/fstab)
+    if [[ -z "$entry" ]]; then
+        log_error "No CIFS entry for ${host_mount} in the host's /etc/fstab"
+        exit 1
+    fi
+    read -r source opts <<< "$entry"
+    source="${source#//}"
+    creds=$(tr ',' '\n' <<< "$opts" | sed -n 's/^credentials=//p')
+    if [[ -z "$creds" || ! -f "$creds" ]]; then
+        log_error "fstab entry for ${host_mount} has no readable credentials= file"
+        exit 1
+    fi
+
+    pct push "$CT_ID" "$creds" /etc/homelab/nas-credentials --perms 600
+    pct exec "$CT_ID" -- bash -c "cat > /etc/homelab/nas.env" <<EOF
+NAS_HOST=${source%%/*}
+NAS_SHARE=${source#*/}
+NAS_CREDENTIALS=/etc/homelab/nas-credentials
+NAS_MOUNT=${ct_mount}
+EOF
+}

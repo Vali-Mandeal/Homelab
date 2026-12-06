@@ -120,6 +120,9 @@ deploy_backup_scripts() {
         fi
     done
 
+    # nightly-backup.sh uploads with smbclient, not through the bind mount
+    install_nas_upload_lxc "$PROXMOX_SSD_PATH" "/${CONTAINER_SSD_PATH}"
+
     log_info "Backup scripts deployed"
 }
 
@@ -132,7 +135,7 @@ GRAFANA_ADMIN_PASSWORD=${GRAFANA_ADMIN_PASSWORD}
 PROMETHEUS_PORT=${PROMETHEUS_PORT}
 LOKI_PORT=${LOKI_PORT}
 BACKUP_DIR=/${CONTAINER_SSD_PATH}/monitoring/backups
-LOG_DIR=/${CONTAINER_SSD_PATH}/monitoring/logs
+LOG_DIR=/var/backups/monitoring/logs
 EOF"
 
     log_info ".env file created"
@@ -156,15 +159,17 @@ start_monitoring() {
 # ==============================================================================
 
 setup_backup_cron() {
-    log_info "Setting up nightly backup cron (4:00 AM) as monitoring user..."
+    log_info "Setting up nightly backup cron (4:00 AM) as root..."
 
-    # Run backup as the monitoring user (created with UID=${NAS_SMB_UID}) so it can write to the NAS mount
+    # Root: the Docker volume dirs are root-only, and the upload no longer
+    # needs the NAS-UID user (older deploys put the job in its crontab)
     pct exec "$CT_ID" -- bash -c '
-        CRON_JOB="0 4 * * * /opt/monitoring/nightly-backup.sh"
-        (crontab -u monitoring -l 2>/dev/null | grep -v "nightly-backup.sh"; echo "$CRON_JOB") | crontab -u monitoring -
+        crontab -u monitoring -l 2>/dev/null | grep -v "nightly-backup.sh" | crontab -u monitoring - 2>/dev/null || true
+        CRON_JOB="0 4 * * * /opt/monitoring/nightly-backup.sh > /dev/null 2>&1"
+        (crontab -l 2>/dev/null | grep -v "nightly-backup.sh"; echo "$CRON_JOB") | crontab -
     '
 
-    log_info "Nightly backup scheduled at 4:00 AM (as monitoring user)"
+    log_info "Nightly backup scheduled at 4:00 AM (as root)"
 }
 
 # ==============================================================================

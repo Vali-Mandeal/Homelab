@@ -193,6 +193,15 @@ deploy_scripts() {
         fi
     done
 
+    # nightly-backup.sh uploads to the NAS with smbclient, not the SMB mount
+    install_nas_upload_lxc
+
+    # Share login for the backup upload - the host's existing one
+    pct push "$CT_ID" /root/.smbcredentials_public /root/.nas-credentials --perms 600
+
+    # Backup root as a path inside the SMB share, for smbclient
+    local nas_root="${JELLYFIN_BACKUP_ROOT#/${CONTAINER_SSD_PATH}/}"
+
     # Runtime env for the in-container scripts (so they don't hardcode paths)
     pct exec "$CT_ID" -- bash -c "cat > /etc/jellyfin-runtime.env" <<EOF
 BACKUP_ROOT=${JELLYFIN_BACKUP_ROOT}
@@ -201,6 +210,10 @@ SMB_MOUNT_ROOT=/${CONTAINER_SSD_PATH}
 JELLYFIN_UID=${NAS_SMB_UID}
 JELLYFIN_GID=${NAS_SMB_UID}
 TRANSCODE_MAX_AGE_DAYS=${TRANSCODE_MAX_AGE_DAYS:-1}
+NAS_HOST=${NAS_PUBLIC_IP}
+NAS_SHARE=${SMB_PUBLIC_SHARE_NAME}
+NAS_BACKUP_DIR=${nas_root}/backups
+NAS_LOG_DIR=${nas_root}/logs
 EOF
 
     log_info "Scripts deployed"

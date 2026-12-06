@@ -102,6 +102,14 @@ set_permissions() {
 # ==============================================================================
 
 smart_restore() {
+    # Restore only into an empty install. A refresh deploy reuses the VM with
+    # a live database, and restoring there would roll it back to the last
+    # backup. For a deliberate rollback, use restore.sh.
+    if [ -f "$DB_POSTGRES/PG_VERSION" ]; then
+        info "Existing PostgreSQL data found - keeping live data, skipping restore"
+        return 0
+    fi
+
     log "Checking for existing backups..."
 
     local backup_dir="$BACKUP_DIR/backups"
@@ -577,6 +585,18 @@ setup_cron() {
 
     # Nightly security updates at 4 AM (after backup)
     (crontab -l 2>/dev/null; echo "0 4 * * * /opt/nextcloud/nightly-security-updates.sh 2>&1") | crontab -
+
+    # LOGS_DIR is local; per-run logs are pruned by the scripts, the
+    # append-only ones are rotated here
+    cat > /etc/logrotate.d/nextcloud-backup <<EOF
+$LOGS_DIR/backup_cron.log $LOGS_DIR/boot_startup.log {
+    weekly
+    rotate 4
+    compress
+    missingok
+    notifempty
+}
+EOF
 
     # Ensure scripts are executable
     chmod +x /opt/nextcloud/nightly-backup.sh /opt/nextcloud/nightly-security-updates.sh 2>/dev/null || true

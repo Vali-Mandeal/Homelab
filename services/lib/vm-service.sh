@@ -23,7 +23,10 @@ create_vm() {
         if reuse_existing_vm; then
             return 0
         fi
-        log_warn "Falling back to full create"
+        # Never fall back to destroy+recreate: refresh promises to keep the
+        # existing VM and its data
+        log_error "Refresh failed - nothing was changed. Fix the VM or deploy in Full mode."
+        exit 1
     fi
 
     local storage="${VM_STORAGE:-local-lvm}"
@@ -257,7 +260,7 @@ configure_cloud_init() {
 
     qm set "$VM_ID" \
         --ciuser root \
-        --cipassword "${VM_SSH_PASSWORD:-changeme}" \
+        --cipassword "${VM_SSH_PASSWORD:?}" \
         --ipconfig0 "ip=${VM_IP}/24,gw=${gateway}" \
         --nameserver "$dns"
 
@@ -333,6 +336,19 @@ scp_vm() {
 install_packages_vm() {
     log_info "Installing packages: $*"
     ssh_vm "export DEBIAN_FRONTEND=noninteractive && apt-get update -qq && apt-get install -y -qq $* > /dev/null 2>&1"
+}
+
+# ==============================================================================
+# NAS Upload Library
+# ==============================================================================
+
+# install_nas_upload_vm - installs smbclient and the shared nas-upload runtime
+# library (services/lib/nas-upload.sh) that the nightly-backup scripts source.
+install_nas_upload_vm() {
+    log_info "Installing nas-upload library + smbclient..."
+    ssh_vm "command -v smbclient >/dev/null || { export DEBIAN_FRONTEND=noninteractive && apt-get update -qq && apt-get install -y -qq smbclient > /dev/null 2>&1; }"
+    ssh_vm "mkdir -p /usr/local/lib/homelab"
+    scp_vm "${DEPLOY_ROOT}/lib/nas-upload.sh" "root@${VM_IP}:/usr/local/lib/homelab/nas-upload.sh"
 }
 
 # ==============================================================================

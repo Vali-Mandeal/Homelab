@@ -490,7 +490,7 @@ push_files_to_proxmox() {
         scp $scp_opts "${SCRIPT_DIR}/configs/homelab.env" "${SSH_TARGET}:${REMOTE_DIR}/config/homelab.env"
     fi
 
-    # Copy homelab SSH private key - used by n8n credential automation
+    # Admin key for automation on the target
     if [[ -f "$HOME/.ssh/homelab_admin" ]]; then
         scp $scp_opts "$HOME/.ssh/homelab_admin" "${SSH_TARGET}:${REMOTE_DIR}/config/homelab_admin_key"
         ssh_cmd "chmod 600 '${REMOTE_DIR}/config/homelab_admin_key'"

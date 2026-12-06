@@ -106,6 +106,9 @@ deploy_n8n_files() {
     pct push "$CT_ID" "${SCRIPT_DIR}/restore.sh"         "${target}/restore.sh"
     pct exec "$CT_ID" -- chmod +x "${target}/nightly-backup.sh" "${target}/restore.sh"
 
+    # nightly-backup.sh uploads with smbclient, not through the bind mount
+    install_nas_upload_lxc "$PROXMOX_PRIVATE_PATH" "/${CONTAINER_PRIVATE_PATH}"
+
     log_info "n8n files deployed"
 }
 
@@ -117,7 +120,7 @@ N8N_PORT=${N8N_PORT}
 N8N_ENCRYPTION_KEY=${N8N_ENCRYPTION_KEY}
 DB_PASSWORD=${DB_PASSWORD}
 BACKUP_DIR=/${CONTAINER_PRIVATE_PATH}/private/n8n/backups
-LOG_DIR=/${CONTAINER_PRIVATE_PATH}/private/n8n/logs
+LOG_DIR=/var/backups/n8n/logs
 EOF"
 
     log_info ".env file created"
@@ -139,14 +142,17 @@ start_n8n() {
 # ==============================================================================
 
 setup_backup_cron() {
-    log_info "Setting up nightly backup cron (3:00 AM) as n8n-backup user..."
+    log_info "Setting up nightly backup cron (3:00 AM) as root..."
 
+    # Root: the Docker volume dirs are root-only, and the upload no longer
+    # needs the NAS-UID user (older deploys put the job in its crontab)
     pct exec "$CT_ID" -- bash -c '
-        CRON_JOB="0 3 * * * /opt/n8n/nightly-backup.sh"
-        (crontab -u n8n-backup -l 2>/dev/null | grep -v "nightly-backup.sh"; echo "$CRON_JOB") | crontab -u n8n-backup -
+        crontab -u n8n-backup -l 2>/dev/null | grep -v "nightly-backup.sh" | crontab -u n8n-backup - 2>/dev/null || true
+        CRON_JOB="0 3 * * * /opt/n8n/nightly-backup.sh > /dev/null 2>&1"
+        (crontab -l 2>/dev/null | grep -v "nightly-backup.sh"; echo "$CRON_JOB") | crontab -
     '
 
-    log_info "Nightly backup scheduled at 3:00 AM (as n8n-backup user)"
+    log_info "Nightly backup scheduled at 3:00 AM (as root)"
 }
 
 # ==============================================================================

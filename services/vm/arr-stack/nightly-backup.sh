@@ -1,7 +1,11 @@
 #!/bin/bash
 
 # Nightly database backup script for ARR stack
-# This runs via cron to backup local databases to SMB storage
+# Runs via cron. Archives each app's local config dir and uploads it to the
+# NAS with smbclient (shared nas-upload library), never through the SMB
+# mount: after a NAS dropout that mount can reject every write until
+# remounted. Logs stay local (the monitoring agent tails them there); each
+# run's log is copied to the NAS.
 
 set -o pipefail
 
@@ -48,11 +52,20 @@ warn() { echo "[$(get_timestamp)] [WARN] $1"; }
 error() { echo "[$(get_timestamp)] [ERROR] $1"; }
 success() { echo "[$(get_timestamp)] [SUCCESS] $1"; }
 
+STAGING_DIR="/var/backups/arr/staging"
+LOG_RETENTION_DAYS=14
+mkdir -p "$STAGING_DIR"
+
+# nas_use_mount, nas_upload, nas_prune, nas_put_log - shared nightly-backup library
+source /usr/local/lib/homelab/nas-upload.sh || { error "nas-upload library missing - re-run arr-stack deploy"; exit 1; }
+nas_use_mount "$ARR_ROOT" || exit 1
+NAS_LOG_DIR=$(nas_rel "$ARR_ROOT/logs")
+
 log "=========================================="
 log "Starting nightly backup of ARR stack"
 log "=========================================="
 info "Local DB Root: $LOCAL_DB_ROOT"
-info "Backup Destination: $ARR_ROOT"
+info "Backup Destination: //$NAS_HOST/$NAS_SHARE/$(nas_rel "$ARR_ROOT")"
 info "Log file: $LOG_FILE"
 
 # Stop containers for clean backup
@@ -65,9 +78,6 @@ else
 fi
 info "Waiting for containers to fully stop..."
 sleep 5
-
-# Create backup directories if they don't exist
-mkdir -p "$BACKUP_RADARR" "$BACKUP_SONARR" "$BACKUP_PROWLARR" "$BACKUP_JELLYSEERR" "$BACKUP_QBITTORRENT"
 
 # Function to backup an entire config directory as tar.gz
 backup_config() {
@@ -83,11 +93,14 @@ backup_config() {
         return 1
     fi
 
-    local backup_file="$backup_dir/${app_name}_backup_${TIMESTAMP}.tar.gz"
+    local backup_name="${app_name}_backup_${TIMESTAMP}.tar.gz"
+    local backup_file="$STAGING_DIR/$backup_name"
+    local nas_dir
+    nas_dir=$(nas_rel "$backup_dir")
 
     # Create tar.gz archive of the entire config directory
     # Exclude temporary SQLite files (WAL and SHM will be checkpointed)
-    if tar -czf "$backup_file" \
+    if ! tar -czf "$backup_file" \
         -C "$(dirname "$local_db_dir")" \
         --exclude="*.db-wal" \
         --exclude="*.db-shm" \
@@ -96,31 +109,25 @@ backup_config() {
         --exclude="logs/*" \
         --exclude="Backups/*" \
         "$(basename "$local_db_dir")" 2>/dev/null; then
-
-        # Verify the backup was created
-        if [ -f "$backup_file" ]; then
-            local size=$(du -h "$backup_file" | cut -f1)
-            success "$app_name backed up successfully ($size) -> $(basename "$backup_file")"
-
-            # Keep only the last N backups for this app
-            info "Cleaning up old $app_name backups (keeping last $backup_retention)..."
-            local old_backups=$(ls -t "$backup_dir"/${app_name}_backup_*.tar.gz 2>/dev/null | tail -n +$((backup_retention + 1)) || true)
-            if [ -n "$old_backups" ]; then
-                echo "$old_backups" | xargs rm -f
-                info "✓ Old $app_name backups cleaned up"
-            else
-                info "✓ No old backups to clean up"
-            fi
-
-            return 0
-        else
-            error "Backup file was not created for $app_name"
-            return 1
-        fi
-    else
         error "Failed to create backup for $app_name"
+        rm -f "$backup_file"
         return 1
     fi
+
+    # A newer local archive exists now; drop any left over from failed uploads
+    find "$STAGING_DIR" -maxdepth 1 -name "${app_name}_backup_*.tar.gz" ! -name "$backup_name" -delete
+
+    if ! nas_upload "$backup_file" "$nas_dir"; then
+        error "Failed to upload backup for $app_name (local archive kept: $backup_file)"
+        return 1
+    fi
+    rm -f "$backup_file"
+    success "$app_name backed up successfully -> $backup_name"
+
+    # Keep only the last N backups for this app
+    info "Cleaning up old $app_name backups (keeping last $backup_retention)..."
+    nas_prune "$nas_dir" "${app_name}_backup_[0-9_]+\\.tar\\.gz" "$backup_retention"
+    return 0
 }
 
 # Backup complete config directories for each application
@@ -156,12 +163,13 @@ for app in radarr sonarr prowlarr jellyseerr qbittorrent; do
     fi
 done
 
-# Cleanup old per-run logs (backup_<timestamp>.log). Alloy tails this directory,
-# so unpruned logs pile up as open file handles on the SMB share.
-LOG_RETENTION_DAYS=14
+nas_prune "$NAS_LOG_DIR" 'backup_[0-9_]+\.log' "$LOG_RETENTION_DAYS"
+
+# Cleanup old per-run logs (backup_<timestamp>.log - backup_cron.log is
+# rotated by logrotate)
 old_log_count=$(find "$LOGS_DIR" -maxdepth 1 -name "backup_[0-9]*.log" -type f -mtime +$LOG_RETENTION_DAYS 2>/dev/null | wc -l)
 find "$LOGS_DIR" -maxdepth 1 -name "backup_[0-9]*.log" -type f -mtime +$LOG_RETENTION_DAYS -delete 2>/dev/null || true
-log "Deleted $old_log_count log(s) older than $LOG_RETENTION_DAYS days"
+log "Deleted $old_log_count local log(s) older than $LOG_RETENTION_DAYS days"
 
 # Summary
 log "=========================================="
@@ -186,8 +194,10 @@ fi
 
 if [ $TOTAL_FAILED -eq 0 ]; then
     success "All backups completed successfully!"
+    nas_put_log "$LOG_FILE" "$NAS_LOG_DIR"
     exit 0
 else
     error "Some backups failed. Check logs above for details."
+    nas_put_log "$LOG_FILE" "$NAS_LOG_DIR"
     exit 1
 fi
