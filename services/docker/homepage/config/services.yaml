@@ -85,6 +85,7 @@
           type: jellyfin
           url: http://${JELLYFIN_CT_IP}:8096
           key: ${JELLYFIN_API_KEY}
+          version: 2 # Jellyfin 12+ API
           enableNowPlaying: true
     - Jellyseerr:
         icon: jellyseerr.png

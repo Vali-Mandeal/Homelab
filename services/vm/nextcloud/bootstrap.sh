@@ -465,6 +465,10 @@ APACHE_EOF'
                 continue
             fi
 
+            # Off by default; without it files on the mount can't be shared or linked
+            docker exec -u www-data nextcloud php occ files_external:option \
+                "$mount_id" enable_sharing true
+
             if [[ "$mount_user" != "*" ]]; then
                 docker exec -u www-data nextcloud php occ files_external:applicable \
                     --add-user "$mount_user" "$mount_id"

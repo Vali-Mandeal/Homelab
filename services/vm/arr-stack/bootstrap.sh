@@ -110,6 +110,9 @@ verify_directories() {
     mkdir -p "$DB_RADARR" "$DB_SONARR" "$DB_PROWLARR" "$DB_JELLYSEERR" "$DB_QBITTORRENT"
     chown $PUID:$PGID "$DB_RADARR" "$DB_SONARR" "$DB_PROWLARR" "$DB_JELLYSEERR" "$DB_QBITTORRENT"
     chmod 755 "$DB_RADARR" "$DB_SONARR" "$DB_PROWLARR" "$DB_JELLYSEERR" "$DB_QBITTORRENT"
+    # Seerr runs as PUID and, unlike the linuxserver images, doesn't fix
+    # ownership itself (the old Jellyseerr image ran as root)
+    chown -R "$PUID:$PGID" "$DB_JELLYSEERR"
 
     log "✓ Directory structure verified"
 }
@@ -187,15 +190,21 @@ key = hashlib.pbkdf2_hmac("sha512", os.environ["QBT_PASS"].encode(), salt, 10000
 print(base64.b64encode(salt).decode() + ":" + base64.b64encode(key).decode())
 ') || error "Failed to hash QBT_PASS"
 
-        # Create basic qBittorrent config with WebUI settings
+        # Create basic qBittorrent config with WebUI settings. Scheduler times
+        # are Qt QTime values (10:00 and 22:00): upload capped at 10 MiB/s in between
         cat > "$qbt_config" << QBTCONF
 [Preferences]
 WebUI\Username=admin
 WebUI\Password_PBKDF2="@ByteArray(${qbt_hash})"
 WebUI\LocalHostAuth=false
+Scheduler\start_time=@Variant(\0\0\0\xf\x2%Q\0)
+Scheduler\end_time=@Variant(\0\0\0\xf\x4\xb8\x7f\0)
 
 [BitTorrent]
 Session\QueueingSystemEnabled=false
+Session\BandwidthSchedulerEnabled=true
+Session\AlternativeGlobalUPSpeedLimit=10240
+Session\AlternativeGlobalDLSpeedLimit=0
 QBTCONF
 
         chown -R $PUID:$PGID "$DB_QBITTORRENT/qBittorrent"
