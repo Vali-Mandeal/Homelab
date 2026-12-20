@@ -166,6 +166,93 @@ smart_restore() {
     fi
 }
 
+# Hardware transcoding on the Intel iGPU. Enforced after the restore so a backup
+# or a Jellyfin upgrade can't silently fall back to CPU transcoding.
+#   - QSV decode for every codec the GPU handles, 10/12-bit included
+#   - Low-power encoders: the only hardware encoders Arrow Lake has
+#   - OpenCL tone mapping: VPP tone mapping turns Dolby Vision profile 5 green/purple
+#   - Trickplay thumbnails on the GPU, key frames only
+configure_hw_transcoding() {
+    if [[ "${IGPU_PASSTHROUGH:-false}" != "true" ]]; then
+        info "No iGPU passthrough - leaving transcoding settings as they are"
+        return 0
+    fi
+    log "Configuring hardware transcoding (Intel QSV)..."
+
+    python3 - "$JELLYFIN_CONFIG_LOCAL" <<'PY' || error "Failed to write hardware transcoding settings"
+import os, sys
+import xml.etree.ElementTree as ET
+
+conf = sys.argv[1]
+XSI = "http://www.w3.org/2001/XMLSchema-instance"
+XSD = "http://www.w3.org/2001/XMLSchema"
+ET.register_namespace("xsi", XSI)
+ET.register_namespace("xsd", XSD)
+
+def load(path, root_tag):
+    if os.path.exists(path):
+        return ET.parse(path)
+    # No backup yet: Jellyfin fills in every other setting on first start
+    return ET.ElementTree(ET.Element(root_tag))
+
+def put(parent, name, value):
+    el = parent.find(name)
+    if el is None:
+        el = ET.SubElement(parent, name)
+    if isinstance(value, list):
+        el.text = None
+        for child in list(el):
+            el.remove(child)
+        for v in value:
+            ET.SubElement(el, "string").text = v
+    else:
+        el.text = str(value).lower() if isinstance(value, bool) else str(value)
+
+def save(tree, path):
+    ET.indent(tree, space="  ")
+    tree.write(path, encoding="utf-8", xml_declaration=True)
+
+encoding_path = os.path.join(conf, "encoding.xml")
+enc = load(encoding_path, "EncodingOptions")
+for name, value in {
+    "HardwareAccelerationType": "qsv",
+    "QsvDevice": "/dev/dri/renderD128",
+    "HardwareDecodingCodecs": ["h264", "hevc", "mpeg2video", "vc1", "vp8", "vp9", "av1"],
+    "EnableDecodingColorDepth10Hevc": True,
+    "EnableDecodingColorDepth10Vp9": True,
+    "EnableDecodingColorDepth10HevcRext": True,
+    "EnableDecodingColorDepth12HevcRext": True,
+    "PreferSystemNativeHwDecoder": True,
+    "EnableHardwareEncoding": True,
+    "EnableIntelLowPowerH264HwEncoder": True,
+    "EnableIntelLowPowerHevcHwEncoder": True,
+    "EncoderPreset": "medium",
+    "EnableTonemapping": True,
+    "EnableVppTonemapping": False,
+    "TonemappingAlgorithm": "bt2390",
+    "TonemappingMode": "auto",
+    "TonemappingRange": "auto",
+    "EnableSegmentDeletion": True,
+}.items():
+    put(enc.getroot(), name, value)
+save(enc, encoding_path)
+
+system_path = os.path.join(conf, "system.xml")
+if os.path.exists(system_path):
+    sysconf = ET.parse(system_path)
+    trick = sysconf.getroot().find("TrickplayOptions")
+    if trick is None:
+        trick = ET.SubElement(sysconf.getroot(), "TrickplayOptions")
+    put(trick, "EnableHwAcceleration", True)
+    put(trick, "EnableHwEncoding", True)
+    put(trick, "EnableKeyFrameOnlyExtraction", True)
+    save(sysconf, system_path)
+PY
+
+    chown "$JELLYFIN_UID:$JELLYFIN_GID" "$JELLYFIN_CONFIG_LOCAL"/encoding.xml "$JELLYFIN_CONFIG_LOCAL"/system.xml 2>/dev/null || true
+    log "✓ Hardware transcoding: QSV, low-power encoders, OpenCL tone mapping"
+}
+
 # Setup nightly backup cron
 setup_backup_cron() {
     log "Setting up nightly backup cron job..."
@@ -267,6 +354,7 @@ main() {
     setup_directories
     fix_config_permissions
     smart_restore
+    configure_hw_transcoding
     setup_backup_cron
     setup_transcode_purge
     start_jellyfin

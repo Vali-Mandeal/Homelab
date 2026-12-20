@@ -152,8 +152,20 @@ configure_jellyfin_user() {
         pct exec "$CT_ID" -- bash -c "
             groupadd --gid ${container_render_gid} render 2>/dev/null || true
             usermod -aG render jellyfin
-            apt-get install -y -qq intel-opencl-icd > /dev/null 2>&1 || true
         "
+
+        # OpenCL runtime for GPU tone mapping (the only GPU path that renders
+        # Dolby Vision colours correctly). Ubuntu's own package predates Arrow
+        # Lake and its shader compiler crashes there, so it comes from Intel's PPA.
+        if ! pct exec "$CT_ID" -- bash -c "
+            export DEBIAN_FRONTEND=noninteractive
+            apt-get install -y -qq software-properties-common > /dev/null
+            add-apt-repository -y ppa:kobuk-team/intel-graphics > /dev/null
+            apt-get update -qq
+            apt-get install -y -qq intel-opencl-icd > /dev/null
+        "; then
+            log_warn "Intel OpenCL runtime install failed - HDR/Dolby Vision tone mapping will fail"
+        fi
         log_info "GPU access configured for jellyfin user"
     fi
 
@@ -210,6 +222,7 @@ SMB_MOUNT_ROOT=/${CONTAINER_SSD_PATH}
 JELLYFIN_UID=${NAS_SMB_UID}
 JELLYFIN_GID=${NAS_SMB_UID}
 TRANSCODE_MAX_AGE_DAYS=${TRANSCODE_MAX_AGE_DAYS:-1}
+IGPU_PASSTHROUGH=${IGPU_PASSTHROUGH:-false}
 NAS_HOST=${NAS_PUBLIC_IP}
 NAS_SHARE=${SMB_PUBLIC_SHARE_NAME}
 NAS_BACKUP_DIR=${nas_root}/backups
